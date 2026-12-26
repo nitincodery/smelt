@@ -83,6 +83,8 @@ pub struct ModelConfig {
     pub repeat_penalty: Option<f64>,
     /// Chat-template options forwarded to OpenAI-compatible chat completions.
     pub chat_template_kwargs: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Extra top-level JSON fields merged into OpenAI-compatible chat completion requests.
+    pub extra_body: Option<serde_json::Map<String, serde_json::Value>>,
     pub tool_calling: Option<bool>,
     /// Cost per 1M input tokens in USD. Overrides built-in pricing.
     pub input_cost: Option<f64>,

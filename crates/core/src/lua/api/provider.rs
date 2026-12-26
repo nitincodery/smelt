@@ -33,6 +33,8 @@ pub struct LuaProviderModel {
     pub repeat_penalty: Option<f64>,
     /// JSON-compatible chat-template options forwarded to OpenAI-compatible servers, for example { enable_thinking = true }. Independent of reasoning_effort.
     pub chat_template_kwargs: Option<mlua::Table>,
+    /// JSON-compatible top-level fields merged into OpenAI-compatible chat-completion request bodies, for example { provider = { only = { "relace" }, allow_fallbacks = false } }.
+    pub extra_body: Option<mlua::Table>,
     /// Whether the model supports tool calls.
     pub tool_calling: Option<bool>,
     /// Cost per 1M input tokens in USD.
@@ -162,6 +164,17 @@ impl FromLua for LuaModelEntry {
                                 .cloned()
                                 .ok_or_else(|| {
                                     mlua::Error::external("chat_template_kwargs must be an object")
+                                })
+                        })
+                        .transpose()?,
+                    extra_body: m
+                        .extra_body
+                        .map(|table| {
+                            value::table_to_json(lua, &table)?
+                                .as_object()
+                                .cloned()
+                                .ok_or_else(|| {
+                                    mlua::Error::external("extra_body must be an object")
                                 })
                         })
                         .transpose()?,
@@ -327,6 +340,9 @@ pub(super) fn register(lua: &Lua, smelt: &mlua::Table, shared: &Arc<LuaShared>) 
                         if let Some(kwargs) = &m.chat_template_kwargs {
                             row.set("chat_template_kwargs", value::from_json(lua, &serde_json::json!(kwargs))?)?;
                         }
+                        if let Some(extra_body) = &m.extra_body {
+                            row.set("extra_body", value::from_json(lua, &serde_json::json!(extra_body))?)?;
+                        }
                         row.set("tool_calling", m.tool_calling)?;
                         row.set("input_cost", m.input_cost)?;
                         row.set("output_cost", m.output_cost)?;
@@ -413,6 +429,37 @@ mod tests {
                 protocol::ReasoningEffort::Custom("custom".into()),
             ]
         );
+    }
+
+    #[test]
+    fn extra_body_parses_json_object_and_rejects_non_objects() {
+        let lua = Lua::new();
+        let model: LuaModelEntry = lua
+            .load(
+                r#"return {
+                    name = "deepseek/deepseek-v4.1-flash-1214",
+                    extra_body = {
+                        provider = { only = { "relace" }, allow_fallbacks = false },
+                        thinking = { type = "enabled" },
+                    },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+        let extra_body = model.0.extra_body.unwrap();
+        assert_eq!(extra_body["provider"]["only"][0], "relace");
+        assert_eq!(extra_body["provider"]["allow_fallbacks"], false);
+        assert_eq!(extra_body["thinking"]["type"], "enabled");
+
+        for source in [
+            r#"return { extra_body = "not-a-table" }"#,
+            r#"return { extra_body = { "not", "an", "object" } }"#,
+        ] {
+            assert!(
+                lua.load(source).eval::<LuaModelEntry>().is_err(),
+                "{source}"
+            );
+        }
     }
 
     #[test]

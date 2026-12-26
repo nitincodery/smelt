@@ -190,6 +190,46 @@ fn chat_completions_messages(
     api_messages
 }
 
+const MANAGED_BODY_FIELDS: &[&str] = &["model", "messages", "tools", "stream", "stream_options"];
+
+fn merge_extra_object(
+    target: &mut serde_json::Map<String, serde_json::Value>,
+    extra: &serde_json::Map<String, serde_json::Value>,
+) {
+    for (key, value) in extra {
+        match (target.get_mut(key), value) {
+            (Some(serde_json::Value::Object(target)), serde_json::Value::Object(extra)) => {
+                merge_extra_object(target, extra);
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn merge_extra_body(
+    body: &mut serde_json::Value,
+    extra: &serde_json::Map<String, serde_json::Value>,
+) {
+    let Some(body) = body.as_object_mut() else {
+        return;
+    };
+    for (key, value) in extra {
+        if MANAGED_BODY_FIELDS.contains(&key.as_str()) {
+            continue;
+        }
+        match (body.get_mut(key), value) {
+            (Some(serde_json::Value::Object(target)), serde_json::Value::Object(extra)) => {
+                merge_extra_object(target, extra);
+            }
+            _ => {
+                body.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
 pub fn build_body(
     messages: &[Message],
     tools: &[ToolDefinition],
@@ -235,6 +275,10 @@ pub fn build_body(
     } else if config.supports_reasoning == Some(true) {
         // Omitting the parameter leaves thinking-enabled servers at their default.
         body["reasoning_effort"] = serde_json::json!("none");
+    }
+
+    if let Some(extra) = &config.extra_body {
+        merge_extra_body(&mut body, extra);
     }
 
     body
@@ -903,6 +947,52 @@ mod tests {
             &cfg(),
         );
         assert!(body.get("chat_template_kwargs").is_none());
+    }
+
+    #[test]
+    fn build_body_merges_extra_body_without_overriding_managed_fields() {
+        let config = ModelConfig {
+            extra_body: Some(serde_json::Map::from_iter([
+                (
+                    "provider".into(),
+                    json!({"only": ["relace"], "allow_fallbacks": false}),
+                ),
+                ("thinking".into(), json!({"type": "enabled"})),
+                ("model".into(), json!("overridden")),
+                ("messages".into(), json!([])),
+                ("tools".into(), json!([])),
+                ("stream".into(), json!(false)),
+                ("stream_options".into(), json!({})),
+            ])),
+            ..Default::default()
+        };
+
+        let body = build_body(
+            &[user("hi")],
+            &[],
+            &target("deepseek/deepseek-v4.1-flash-1214"),
+            ReasoningEffort::High,
+            &config,
+        );
+        assert_eq!(body["model"], "deepseek/deepseek-v4.1-flash-1214");
+        assert_eq!(body["messages"][0]["role"], "user");
+        assert!(body.get("tools").is_none());
+        assert!(body.get("stream").is_none());
+        assert!(body.get("stream_options").is_none());
+        assert_eq!(body["provider"]["only"][0], "relace");
+        assert_eq!(body["provider"]["allow_fallbacks"], false);
+        assert_eq!(body["thinking"]["type"], "enabled");
+        assert_eq!(body["reasoning_effort"], "high");
+
+        let mut nested = json!({"metadata": {"existing": 1, "replace": 1}});
+        merge_extra_body(
+            &mut nested,
+            &serde_json::Map::from_iter([("metadata".into(), json!({"replace": 2, "added": 3}))]),
+        );
+        assert_eq!(
+            nested["metadata"],
+            json!({"existing": 1, "replace": 2, "added": 3})
+        );
     }
 
     #[test]

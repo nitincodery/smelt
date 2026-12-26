@@ -210,8 +210,29 @@ smelt.provider.register("ollama", {
 | `thinking_token_budget`                                            | Per-response reasoning token limit for compatible Chat Completions endpoints                                                      |
 | `thinking_budgets`                                                 | Per-level budgets for budget-based thinking, e.g. `{ low = 2048, medium = 8192, high = 16384, max = 16384 }`                      |
 | `chat_template_kwargs`                                             | Chat-template options forwarded to OpenAI-compatible servers, e.g. `{ enable_thinking = true }`. Independent of reasoning effort. |
+| `extra_body`                                                       | Extra top-level JSON fields merged into OpenAI-compatible chat-completion requests. Object values merge recursively; smelt keeps control of `model`, `messages`, `tools`, `stream`, and `stream_options`. |
 | `supports_fast_mode`                                               | Enables `/fast` for this model                                                                                                    |
 | `input_modalities`                                                 | Accepted inputs, e.g. `{ "text", "image", "pdf" }`                                                                                |
+
+### Extra request fields
+
+Use `extra_body` for provider options that smelt has no dedicated field for, such as OpenRouter upstream routing:
+
+```lua
+smelt.provider.register("openrouter-relace", {
+  type = "openai-compatible",
+  api_base = "https://openrouter.ai/api/v1",
+  api_key_env = "OPENROUTER_API_KEY",
+  models = {
+    {
+      name = "deepseek/deepseek-v4.1-flash-1214",
+      extra_body = {
+        provider = { only = { "relace" }, allow_fallbacks = false },
+      },
+    },
+  },
+})
+```
 
 ### Custom reasoning models
 
